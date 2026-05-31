@@ -8,6 +8,8 @@ struct DetailRouterView: View {
         switch section {
         case .clean:
             CleanView(store: store)
+        case .operations:
+            OperationsView(store: store)
         case .advanced:
             AdvancedAutomationView(store: store)
         case .aiAssist:

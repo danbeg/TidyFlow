@@ -10,6 +10,10 @@ final class OrganizerStore: ObservableObject {
     @Published private(set) var activityItems: [String] = []
     @Published var statusMessage = "Choose a folder to preview a safe cleanup."
     @Published var aiAssistEnabled = false
+    @Published var llmProvider = "Local LLM"
+    @Published var localLLMEndpoint = "http://localhost:11434"
+    @Published var apiModelName = "gpt-4.1-mini"
+    @Published var apiKeyReference = ""
     @Published var requirePreviewBeforeAutomation = true
     @Published var maxFilesPerAutomationRun = 100
     @Published var automationPresets: [AutomationPreset] = [
@@ -19,6 +23,9 @@ final class OrganizerStore: ObservableObject {
 
     private let previewBuilder = SortPreviewBuilder(scanner: FileScanner(), engine: .default)
     private let mover = FileMover()
+    private let manualMover = ManualFileMover()
+    private let tagEditor = FileTagEditor()
+    private let suggestionEngine = DocumentSuggestionEngine()
 
     var canUndo: Bool {
         lastMoveResult?.undoOperations.isEmpty == false
@@ -83,6 +90,14 @@ final class OrganizerStore: ObservableObject {
         }
 
         return suggestions
+    }
+
+    var documentMoveSuggestions: [DocumentMoveSuggestion] {
+        guard let preview else { return [] }
+        let documentURLs = preview.proposals
+            .filter { $0.category == .documents || $0.category == .other }
+            .map(\.sourceURL)
+        return suggestionEngine.suggestions(for: documentURLs, projectFolders: projectFolders())
     }
 
     func chooseFolder() {
@@ -153,6 +168,100 @@ final class OrganizerStore: ObservableObject {
         }
     }
 
+    func renamePreview(prefix: String, suffix: String, project: String, includeDate: Bool) -> [RenameProposal] {
+        guard let preview else { return [] }
+        let candidates = preview.proposals.map {
+            FileCandidate(
+                url: $0.sourceURL,
+                name: $0.sourceURL.lastPathComponent,
+                isDirectory: fileIsDirectory($0.sourceURL)
+            )
+        }
+        return BulkRenamePlanner().plan(
+            candidates: candidates,
+            options: RenameOptions(prefix: prefix, suffix: suffix, project: project, date: includeDate ? Date() : nil)
+        )
+    }
+
+    func applyBulkRename(prefix: String, suffix: String, project: String, includeDate: Bool) {
+        guard let preview else {
+            statusMessage = "Scan a folder before renaming."
+            return
+        }
+
+        let proposals = renamePreview(prefix: prefix, suffix: suffix, project: project, includeDate: includeDate)
+        do {
+            for (moveProposal, renameProposal) in zip(preview.proposals, proposals) {
+                let destinationURL = moveProposal.sourceURL.deletingLastPathComponent().appending(path: renameProposal.proposedName)
+                guard destinationURL != moveProposal.sourceURL else { continue }
+                try FileManager.default.moveItem(at: moveProposal.sourceURL, to: destinationURL)
+            }
+            activityItems.insert("Renamed \(proposals.count) item\(proposals.count == 1 ? "" : "s").", at: 0)
+            statusMessage = "Bulk rename complete."
+            scan(folderURL: preview.folderURL)
+        } catch {
+            statusMessage = "Rename failed: \(error.localizedDescription)"
+        }
+    }
+
+    func moveItems(withIDs ids: Set<String>, to destinationFolderURL: URL) {
+        guard let preview else {
+            statusMessage = "Scan a folder before moving files."
+            return
+        }
+
+        let sourceURLs = preview.proposals
+            .filter { ids.isEmpty || ids.contains($0.id) }
+            .map(\.sourceURL)
+
+        do {
+            let result = try manualMover.move(sourceURLs, to: destinationFolderURL)
+            lastMoveResult = result
+            activityItems.insert("Moved \(result.moved.count) item\(result.moved.count == 1 ? "" : "s") to \(destinationFolderURL.lastPathComponent).", at: 0)
+            statusMessage = "Move complete."
+            scan(folderURL: preview.folderURL)
+        } catch {
+            statusMessage = "Move failed: \(error.localizedDescription)"
+        }
+    }
+
+    func chooseDestinationAndMove(ids: Set<String>) {
+        let panel = NSOpenPanel()
+        panel.title = ids.isEmpty ? "Move all previewed items to folder" : "Move selected items to folder"
+        panel.prompt = "Move"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else {
+            statusMessage = "Move cancelled."
+            return
+        }
+        moveItems(withIDs: ids, to: url)
+    }
+
+    func addTags(_ tagText: String, ids: Set<String>) {
+        editTags(tagText, ids: ids, mode: .add)
+    }
+
+    func removeTags(_ tagText: String, ids: Set<String>) {
+        editTags(tagText, ids: ids, mode: .remove)
+    }
+
+    func approveDocumentSuggestion(_ suggestion: DocumentMoveSuggestion) {
+        do {
+            let result = try manualMover.move([suggestion.documentURL], to: suggestion.destinationFolder)
+            lastMoveResult = result
+            activityItems.insert(
+                "AI suggestion approved: moved \(suggestion.documentURL.lastPathComponent) to \(suggestion.destinationFolder.lastPathComponent) at \(Int(suggestion.confidence * 100))% confidence.",
+                at: 0
+            )
+            statusMessage = "AI suggestion approved and moved."
+            scanSelectedFolder()
+        } catch {
+            statusMessage = "AI move failed: \(error.localizedDescription)"
+        }
+    }
+
     private func scan(folderURL: URL) {
         do {
             selectedFolderURL = folderURL
@@ -163,5 +272,60 @@ final class OrganizerStore: ObservableObject {
             preview = nil
             statusMessage = "Scan failed: \(error.localizedDescription)"
         }
+    }
+
+    private enum TagEditMode {
+        case add
+        case remove
+    }
+
+    private func editTags(_ tagText: String, ids: Set<String>, mode: TagEditMode) {
+        guard let preview else {
+            statusMessage = "Scan a folder before editing tags."
+            return
+        }
+        let tags = tagText
+            .split(separator: ",")
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !tags.isEmpty else {
+            statusMessage = "Enter at least one tag."
+            return
+        }
+        let urls = preview.proposals
+            .filter { ids.isEmpty || ids.contains($0.id) }
+            .map(\.sourceURL)
+
+        do {
+            switch mode {
+            case .add:
+                try tagEditor.add(tags, to: urls)
+                activityItems.insert("Added tags to \(urls.count) item\(urls.count == 1 ? "" : "s").", at: 0)
+            case .remove:
+                try tagEditor.remove(tags, from: urls)
+                activityItems.insert("Removed tags from \(urls.count) item\(urls.count == 1 ? "" : "s").", at: 0)
+            }
+            statusMessage = "Tag update complete."
+        } catch {
+            statusMessage = "Tag update failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func projectFolders() -> [URL] {
+        guard let selectedFolderURL else { return [] }
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: selectedFolderURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+
+        return urls.filter { url in
+            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            return isDirectory && !SortRuleEngine.default.managedCategories.contains(url.lastPathComponent)
+        }
+    }
+
+    private func fileIsDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 }

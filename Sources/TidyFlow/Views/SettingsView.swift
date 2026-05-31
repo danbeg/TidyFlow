@@ -7,7 +7,15 @@ struct SettingsView: View {
         Form {
             Section("Privacy") {
                 Toggle("Enable AI Assist", isOn: $store.aiAssistEnabled)
-                Text("AI Assist is optional and suggestion-only in this build.")
+                Picker("Model provider", selection: $store.llmProvider) {
+                    Text("Local LLM").tag("Local LLM")
+                    Text("OpenAI-compatible API").tag("OpenAI-compatible API")
+                    Text("Other API").tag("Other API")
+                }
+                TextField("Local endpoint", text: $store.localLLMEndpoint)
+                TextField("API model", text: $store.apiModelName)
+                SecureField("API key reference", text: $store.apiKeyReference)
+                Text("AI Assist is optional, approval-based, and can use local or API-backed models.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

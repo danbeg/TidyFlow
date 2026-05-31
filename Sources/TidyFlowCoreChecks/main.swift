@@ -10,6 +10,10 @@ struct TidyFlowCoreChecks {
         try movesFilesAndRecordsUndoOperations()
         try renamesDestinationWhenFileAlreadyExists()
         try undoMovesFilesBackToOriginalLocation()
+        try plansBulkRenameWithPrefixSuffixProjectAndDate()
+        try movesSingleAndBulkItemsToChosenFolder()
+        try editsTagsForBulkItems()
+        try suggestsProjectFolderForDocumentWithConfidence()
         print("TidyFlowCoreChecks passed")
     }
 
@@ -85,6 +89,69 @@ struct TidyFlowCoreChecks {
         check(!FileManager.default.fileExists(atPath: root.url.appending(path: "Documents/notes.txt").path))
     }
 
+    private static func plansBulkRenameWithPrefixSuffixProjectAndDate() throws {
+        let items = [
+            FileCandidate(name: "brief.pdf", isDirectory: false),
+            FileCandidate(name: "Assets", isDirectory: true)
+        ]
+        let plan = BulkRenamePlanner().plan(
+            candidates: items,
+            options: RenameOptions(prefix: "ACME", suffix: "final", project: "Launch", date: date("2026-05-31"))
+        )
+
+        check(plan[0].proposedName == "ACME-Launch-2026-05-31-brief-final.pdf")
+        check(plan[1].proposedName == "ACME-Launch-2026-05-31-Assets-final")
+    }
+
+    private static func movesSingleAndBulkItemsToChosenFolder() throws {
+        let root = try TemporaryFolder()
+        let destination = try TemporaryFolder()
+        try root.writeFile(named: "one.txt", contents: "one")
+        try root.writeFile(named: "two.txt", contents: "two")
+
+        let items = [
+            root.url.appending(path: "one.txt"),
+            root.url.appending(path: "two.txt")
+        ]
+
+        let result = try ManualFileMover().move(items, to: destination.url)
+
+        check(result.moved.count == 2)
+        check(FileManager.default.fileExists(atPath: destination.url.appending(path: "one.txt").path))
+        check(FileManager.default.fileExists(atPath: destination.url.appending(path: "two.txt").path))
+    }
+
+    private static func editsTagsForBulkItems() throws {
+        let root = try TemporaryFolder()
+        try root.writeFile(named: "tagged.txt", contents: "tagged")
+        let fileURL = root.url.appending(path: "tagged.txt")
+        let editor = FileTagEditor()
+
+        try editor.add(["Project Alpha", "Needs Review"], to: [fileURL])
+        var tags = try editor.tags(for: fileURL)
+        check(tags.contains("Project Alpha"))
+        check(tags.contains("Needs Review"))
+
+        try editor.remove(["Needs Review"], from: [fileURL])
+        tags = try editor.tags(for: fileURL)
+        check(tags.contains("Project Alpha"))
+        check(!tags.contains("Needs Review"))
+    }
+
+    private static func suggestsProjectFolderForDocumentWithConfidence() throws {
+        let root = try TemporaryFolder()
+        try root.writeFile(named: "Acme invoice.pdf", contents: "invoice")
+        try root.createDirectory(named: "Acme Project")
+
+        let suggestions = DocumentSuggestionEngine().suggestions(
+            for: [root.url.appending(path: "Acme invoice.pdf")],
+            projectFolders: [root.url.appending(path: "Acme Project", directoryHint: .isDirectory)]
+        )
+
+        check(suggestions.first?.destinationFolder.lastPathComponent == "Acme Project")
+        check((suggestions.first?.confidence ?? 0) >= 0.6)
+    }
+
     private static func check(
         _ condition: @autoclosure () -> Bool,
         file: StaticString = #filePath,
@@ -93,6 +160,12 @@ struct TidyFlowCoreChecks {
         guard condition() else {
             fatalError("Check failed", file: (file), line: line)
         }
+    }
+
+    private static func date(_ string: String) -> Date {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withFullDate]
+        return formatter.date(from: string)!
     }
 }
 
