@@ -10,8 +10,9 @@ TidyFlow scans a folder, previews where files would go, and lets you organize wi
 
 1. Choose a folder.
 2. Review the proposed organization.
-3. Confirm the cleanup.
-4. Undo if anything needs to go back.
+3. Select all, some, or one file to include.
+4. Confirm the cleanup.
+5. Undo if anything needs to go back.
 
 The goal is to reduce file clutter without surprising the user.
 
@@ -22,8 +23,9 @@ Classic mode is the non-AI version of TidyFlow. It uses clear, deterministic rul
 Planned Classic features include:
 
 - Safe scan-before-sort previews
+- Select-all, select-none, invert, and individual file selection before organizing
 - Single-item and bulk moves into any chosen folder
-- Bulk file and folder renaming with prefixes, suffixes, project names, and dates
+- Bulk file and folder renaming with prefixes, suffixes, project names, dates, find/replace, case conversion, and numbering
 - Bulk Finder tag adding and removal
 - Custom folders and categories
 - Conflict handling for duplicate names
@@ -67,7 +69,7 @@ AI Assist should:
 - Build a native SwiftUI macOS app
 - Separate the sorting engine from the user interface
 - Add safe previews, undo, and conflict handling
-- Add bulk rename, move, and tag operations
+- Add selection-first organizing and bulk rename, move, and tag operations
 - Add custom categories and presets
 - Add Finder integration
 - Add watched folders and scheduled automations

@@ -133,16 +133,21 @@ final class OrganizerStore: ObservableObject {
         scan(folderURL: selectedFolderURL)
     }
 
-    func organizePreview() {
+    func organizePreview(selectedIDs: Set<String> = []) {
         guard let preview else {
             statusMessage = "Scan a folder before organizing."
             return
         }
+        let workingPreview = preview.filtered(to: selectedIDs)
+        guard !workingPreview.proposals.isEmpty else {
+            statusMessage = "Select at least one file or choose Select All before organizing."
+            return
+        }
 
         do {
-            let result = try mover.apply(preview)
+            let result = try mover.apply(workingPreview)
             lastMoveResult = result
-            activityItems.insert("Moved \(result.moved.count) item\(result.moved.count == 1 ? "" : "s") in \(preview.folderURL.lastPathComponent).", at: 0)
+            activityItems.insert("Moved \(result.moved.count) selected item\(result.moved.count == 1 ? "" : "s") in \(preview.folderURL.lastPathComponent).", at: 0)
             statusMessage = "Cleanup complete. You can undo the last run if needed."
             self.preview = nil
             scan(folderURL: preview.folderURL)
@@ -168,9 +173,21 @@ final class OrganizerStore: ObservableObject {
         }
     }
 
-    func renamePreview(prefix: String, suffix: String, project: String, includeDate: Bool) -> [RenameProposal] {
+    func renamePreview(
+        ids: Set<String> = [],
+        prefix: String,
+        suffix: String,
+        project: String,
+        includeDate: Bool,
+        findText: String = "",
+        replaceText: String = "",
+        caseStyle: RenameCaseStyle = .preserve,
+        numbering: NumberingOptions? = nil
+    ) -> [RenameProposal] {
         guard let preview else { return [] }
-        let candidates = preview.proposals.map {
+        let candidates = preview.proposals
+            .filter { ids.isEmpty || ids.contains($0.id) }
+            .map {
             FileCandidate(
                 url: $0.sourceURL,
                 name: $0.sourceURL.lastPathComponent,
@@ -179,19 +196,53 @@ final class OrganizerStore: ObservableObject {
         }
         return BulkRenamePlanner().plan(
             candidates: candidates,
-            options: RenameOptions(prefix: prefix, suffix: suffix, project: project, date: includeDate ? Date() : nil)
+            options: RenameOptions(
+                prefix: prefix,
+                suffix: suffix,
+                project: project,
+                date: includeDate ? Date() : nil,
+                findText: findText,
+                replaceText: replaceText,
+                caseStyle: caseStyle,
+                numbering: numbering
+            )
         )
     }
 
-    func applyBulkRename(prefix: String, suffix: String, project: String, includeDate: Bool) {
+    func applyBulkRename(
+        ids: Set<String> = [],
+        prefix: String,
+        suffix: String,
+        project: String,
+        includeDate: Bool,
+        findText: String = "",
+        replaceText: String = "",
+        caseStyle: RenameCaseStyle = .preserve,
+        numbering: NumberingOptions? = nil
+    ) {
         guard let preview else {
             statusMessage = "Scan a folder before renaming."
             return
         }
 
-        let proposals = renamePreview(prefix: prefix, suffix: suffix, project: project, includeDate: includeDate)
+        let selectedProposals = preview.proposals.filter { ids.isEmpty || ids.contains($0.id) }
+        let proposals = renamePreview(
+            ids: ids,
+            prefix: prefix,
+            suffix: suffix,
+            project: project,
+            includeDate: includeDate,
+            findText: findText,
+            replaceText: replaceText,
+            caseStyle: caseStyle,
+            numbering: numbering
+        )
+        guard !selectedProposals.isEmpty else {
+            statusMessage = "Select at least one item before renaming."
+            return
+        }
         do {
-            for (moveProposal, renameProposal) in zip(preview.proposals, proposals) {
+            for (moveProposal, renameProposal) in zip(selectedProposals, proposals) {
                 let destinationURL = moveProposal.sourceURL.deletingLastPathComponent().appending(path: renameProposal.proposedName)
                 guard destinationURL != moveProposal.sourceURL else { continue }
                 try FileManager.default.moveItem(at: moveProposal.sourceURL, to: destinationURL)

@@ -31,6 +31,15 @@ public struct SortPreview: Hashable {
     }
 
     public var totalCount: Int { proposals.count }
+
+    public func filtered(to selectedIDs: Set<String>) -> SortPreview {
+        guard !selectedIDs.isEmpty else { return self }
+        return SortPreview(
+            folderURL: folderURL,
+            proposals: proposals.filter { selectedIDs.contains($0.id) },
+            skipped: skipped
+        )
+    }
 }
 
 public struct SortPreviewBuilder {

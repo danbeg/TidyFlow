@@ -11,6 +11,8 @@ struct TidyFlowCoreChecks {
         try renamesDestinationWhenFileAlreadyExists()
         try undoMovesFilesBackToOriginalLocation()
         try plansBulkRenameWithPrefixSuffixProjectAndDate()
+        try filtersPreviewToSelectedItemsBeforeOrganizing()
+        try plansAdvancedRenameWithReplacementCaseAndNumbering()
         try movesSingleAndBulkItemsToChosenFolder()
         try editsTagsForBulkItems()
         try suggestsProjectFolderForDocumentWithConfidence()
@@ -101,6 +103,42 @@ struct TidyFlowCoreChecks {
 
         check(plan[0].proposedName == "ACME-Launch-2026-05-31-brief-final.pdf")
         check(plan[1].proposedName == "ACME-Launch-2026-05-31-Assets-final")
+    }
+
+    private static func filtersPreviewToSelectedItemsBeforeOrganizing() throws {
+        let root = try TemporaryFolder()
+        try root.writeFile(named: "photo.jpg", contents: "image")
+        try root.writeFile(named: "notes.txt", contents: "notes")
+
+        let preview = try SortPreviewBuilder(scanner: FileScanner(), engine: .default).preview(for: root.url)
+        let selected = preview.filtered(to: Set([preview.proposals[0].id]))
+
+        check(selected.proposals.count == 1)
+        check(selected.proposals[0].id == preview.proposals[0].id)
+        check(selected.skipped == preview.skipped)
+    }
+
+    private static func plansAdvancedRenameWithReplacementCaseAndNumbering() throws {
+        let items = [
+            FileCandidate(name: "Client Draft.pdf", isDirectory: false),
+            FileCandidate(name: "Client Notes.txt", isDirectory: false)
+        ]
+        let plan = BulkRenamePlanner().plan(
+            candidates: items,
+            options: RenameOptions(
+                prefix: "ACME",
+                suffix: "approved",
+                project: "",
+                date: nil,
+                findText: "Client",
+                replaceText: "Launch",
+                caseStyle: .kebab,
+                numbering: NumberingOptions(start: 7, padding: 3, placement: .suffix)
+            )
+        )
+
+        check(plan[0].proposedName == "acme-launch-draft-approved-007.pdf")
+        check(plan[1].proposedName == "acme-launch-notes-approved-008.txt")
     }
 
     private static func movesSingleAndBulkItemsToChosenFolder() throws {
