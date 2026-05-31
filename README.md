@@ -66,6 +66,22 @@ AI Assist should:
 - Add privacy-first AI Assist as an optional mode
 - Explore future iOS and iPadOS support after the macOS app is stable
 
+## Development
+
+TidyFlow is currently a Swift Package macOS app.
+
+Run the core behavior checks:
+
+```bash
+./script/build_and_run.sh --checks
+```
+
+Build and open the app:
+
+```bash
+./script/build_and_run.sh
+```
+
 ## Relationship to Srtly
 
 TidyFlow is inspired by Srtly, a simple macOS folder organizer. Srtly proved the value of quick folder cleanup. TidyFlow is a fresh successor focused on maintainable native code, safer organization, better previews, undo, automation, and optional AI assistance.
